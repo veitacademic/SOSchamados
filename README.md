@@ -18,33 +18,44 @@ Alunos e professores (**solicitantes**) abrem chamados e acompanham o andamento.
 8. [Acessar de outro dispositivo](#acessar-de-outro-dispositivo)
 9. [Contas de demonstração](#contas-de-demonstração)
 10. [API](#api)
-11. [Solução de problemas](#solução-de-problemas)
-12. [Observações de segurança](#observações-de-segurança)
+11. [Segurança implementada](#segurança-implementada)
+12. [Roteiro de testes](#roteiro-de-testes)
+13. [Solução de problemas](#solução-de-problemas)
+14. [Observações de segurança](#observações-de-segurança)
 
 ---
 
 ## Funcionalidades
 
-**Autenticação**
+**Autenticação e perfis**
 - Login, cadastro de novos solicitantes e logout, com sessão no servidor.
-- Senhas armazenadas com `password_hash()`.
-- Dois perfis: `solicitante` e `suporte`.
+- Senhas armazenadas com `password_hash()` e conferidas com `password_verify()`.
+- Dois perfis: `solicitante` (alunos e professores) e `suporte` (equipe técnica). A separação é validada no servidor, não só na interface.
 
 **Portal do solicitante**
-- Abertura de chamado com laboratório, computador, categoria, prioridade e descrição.
-- Aviso de possível chamado duplicado.
-- Acompanhamento dos chamados com busca e filtro por status.
+- Formulário de abertura com sugestões de laboratórios, categoria e prioridade, e validação com foco automático no primeiro campo inválido.
+- Alerta de duplicidade: ao informar laboratório e computador, avisa se já existe chamado ativo para o mesmo equipamento.
+- Acompanhamento com busca e filtro por status, barra de progresso em 3 etapas (Aberto → Em andamento → Concluído), resposta técnica do suporte e linha do tempo completa.
+- Emissão de comprovante/Ordem de Serviço pela impressão do navegador (permite salvar em PDF).
 
 **Painel do suporte**
-- Indicadores de atendimento e filtro por laboratório.
-- Fila de atendimento em **lista** ou **kanban**.
-- Alteração rápida de status, nota técnica e exclusão de chamados.
-- Área de impressão de chamados.
+- Indicadores: total de chamados, contagem por status, taxa de resolução e chamados ativos por laboratório.
+- Fila em **modo lista** ou **modo Kanban** (3 colunas) com *drag & drop*: arrastar um card para outra coluna atualiza o status e registra o evento na linha do tempo.
+- Ações rápidas **Assumir** e **Concluir** direto nos cards.
+- Filtros combinados por busca textual, laboratório, status e prioridade.
+- Registro de nota técnica/parecer no modal de detalhes e exclusão de chamados.
+- Exportação da fila filtrada para **CSV** (UTF-8 com BOM, abre direto no Excel).
+- Geração de **Ordem de Serviço** pela impressão do navegador (`@media print`).
+- *Auto-sync* opcional: quando ativado, recarrega os chamados a cada 15 segundos.
 
-**Geral**
-- Linha do tempo (histórico) de cada chamado.
-- Atualização automática a cada 15 segundos.
-- Tema claro/escuro.
+**Interface e acessibilidade**
+- Layout responsivo, sem dependências externas.
+- Tema claro/escuro, salvo no `localStorage` do navegador (o padrão é o escuro).
+- *Skip link*, foco visível (`:focus-visible`), regiões `aria-live` e `role="alert"`, e modal nativo `<dialog>`.
+
+**Auditoria**
+- Cada mudança de status gera um registro na linha do tempo do chamado, com o nome de quem fez a alteração.
+- Operações compostas (criar chamado + evento inicial, atualizar status + auditoria) usam transações (`beginTransaction`, `commit`, `rollBack`).
 
 ## Tecnologias
 
@@ -60,14 +71,14 @@ Alunos e professores (**solicitantes**) abrem chamados e acompanham o andamento.
 ```
 sos-chamados/
 ├── index.html          # Interface (login, portal do solicitante, painel do suporte)
-├── style.css           # Estilos (tema escuro e impressão)
-├── app.js              # Lógica do front-end e chamadas à API
+├── style.css           # Estilos (responsivo, temas claro/escuro e @media print)
+├── app.js              # Front-end: chamadas à API, Kanban, filtros, CSV e impressão
 ├── database.sql        # Criação do banco e da tabela base de chamados
 ├── config/
 │   └── db.php          # Conexão com o MySQL (PDO)
 └── api/
     ├── auth.php        # Login, cadastro, logout e verificação de sessão
-    └── chamados.php    # Listagem, criação, atualização e exclusão de chamados
+    └── chamados.php    # API protegida: listar, criar, atualizar e excluir chamados
 ```
 
 ## Pré-requisitos
@@ -97,7 +108,7 @@ No **XAMPP Control Panel**, clique em **Start** em:
 
 ### 3. Criar o banco de dados
 
-Veja a seção [Banco de dados](#banco-de-dados) logo abaixo. **Importante:** o `database.sql` sozinho não cria todas as tabelas que o código usa.
+Veja a seção [Banco de dados](#banco-de-dados) logo abaixo.
 
 ### 4. Conferir a conexão
 
@@ -132,65 +143,10 @@ O sistema ficará em `http://localhost:8000/`. O `0.0.0.0` permite conexões de 
 
 ## Banco de dados
 
-### O que o `database.sql` faz
-
-Cria o banco `sos_chamados` e a tabela `chamados` (campos `id`, `protocolo`, `laboratorio`, `computador`, `descricao`, `status`, `criado_em`), com dois chamados de exemplo (`CH-001` e `CH-002`).
-
-**Importar:**
+Crie o banco importando o arquivo `database.sql`:
 
 - **phpMyAdmin:** `http://localhost/phpmyadmin` → aba **Importar** → selecione `database.sql`.
 - **Terminal:** `mysql -u root < database.sql`
-
-### O que falta para o sistema funcionar
-
-O código PHP usa estruturas que o `database.sql` não cria:
-
-| O código usa | Onde | Situação no `database.sql` |
-| --- | --- | --- |
-| Tabela `usuarios` | `api/auth.php` | Não existe |
-| Tabela `chamados_historico` | `api/chamados.php` | Não existe |
-| Colunas `usuario_id`, `categoria`, `prioridade`, `solicitante`, `nota_tecnica`, `atualizado_em` em `chamados` | `api/chamados.php` | Não existem |
-
-Sem elas, o login retorna "Erro ao inicializar tabela de usuários" e as telas de chamados não carregam. Depois de importar o `database.sql`, execute o script complementar abaixo (no phpMyAdmin, aba **SQL**, com o banco `sos_chamados` selecionado):
-
-```sql
-USE sos_chamados;
-
-CREATE TABLE IF NOT EXISTS usuarios (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  nome VARCHAR(120) NOT NULL,
-  email VARCHAR(120) NOT NULL UNIQUE,
-  senha_hash VARCHAR(255) NOT NULL,
-  perfil ENUM('suporte', 'solicitante') NOT NULL DEFAULT 'solicitante',
-  criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-ALTER TABLE chamados
-  ADD COLUMN usuario_id INT NULL AFTER id,
-  ADD COLUMN categoria ENUM('Hardware','Software','Rede','Periféricos','Outros')
-      NOT NULL DEFAULT 'Hardware' AFTER computador,
-  ADD COLUMN prioridade ENUM('Baixa','Média','Alta','Crítica')
-      NOT NULL DEFAULT 'Média' AFTER categoria,
-  ADD COLUMN solicitante VARCHAR(120) NOT NULL DEFAULT '' AFTER prioridade,
-  ADD COLUMN nota_tecnica TEXT NULL AFTER status,
-  ADD COLUMN atualizado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-      ON UPDATE CURRENT_TIMESTAMP,
-  ADD CONSTRAINT fk_chamados_usuario
-      FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE SET NULL;
-
-CREATE TABLE IF NOT EXISTS chamados_historico (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  chamado_id INT NOT NULL,
-  status_novo ENUM('Aberto','Em andamento','Concluído') NOT NULL,
-  observacao TEXT NULL,
-  autor VARCHAR(120) NOT NULL,
-  criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_historico_chamado
-    FOREIGN KEY (chamado_id) REFERENCES chamados(id) ON DELETE CASCADE
-);
-```
-
-As contas de demonstração não precisam ser inseridas: o `auth.php` as cria sozinho no primeiro acesso, quando a tabela `usuarios` está vazia.
 
 ---
 
@@ -284,36 +240,51 @@ Todas as rotas respondem em JSON e usam sessão por cookie.
 
 ### `api/auth.php`
 
-| Método | Corpo | Descrição |
-| --- | --- | --- |
-| `GET` | — | Informa se há usuário autenticado |
-| `POST` | `{"acao": "login", "email", "senha"}` | Inicia a sessão |
-| `POST` | `{"acao": "cadastro", "nome", "email", "senha"}` | Cria um solicitante e inicia a sessão |
-| `POST` | `{"acao": "logout"}` | Encerra a sessão |
+| Método | Corpo | Descrição | Códigos HTTP |
+| --- | --- | --- | --- |
+| `GET` | — | Informa se há usuário autenticado (sem expor `senha_hash`) | 200 |
+| `POST` | `{"acao": "login", "email", "senha"}` | Valida as credenciais e inicia a sessão | 200, 400, 401 |
+| `POST` | `{"acao": "cadastro", "nome", "email", "senha"}` | Cria um solicitante e inicia a sessão | 201, 400, 409 |
+| `POST` | `{"acao": "logout"}` | Limpa a sessão e expira o cookie | 200 |
 
 ### `api/chamados.php`
 
 Exige usuário autenticado.
 
-| Método | Permissão | Descrição |
-| --- | --- | --- |
-| `GET` | Todos | Lista os chamados com o histórico de cada um |
-| `POST` | Todos | Abre um chamado (protocolo `CH-001`, `CH-002`, …) |
-| `PATCH` | Suporte | Atualiza `status` e `nota_tecnica` e grava na linha do tempo |
-| `DELETE ?id=` | Suporte | Remove o chamado |
+Sem sessão ativa, qualquer rota responde **401**. Ações exclusivas do suporte, quando feitas por um solicitante, respondem **403**.
+
+| Método | Permissão | Descrição | Códigos HTTP |
+| --- | --- | --- | --- |
+| `GET` | Autenticado | Lista os chamados (ID decrescente) com o array `historico` de cada um | 200, 401, 500 |
+| `POST` | Autenticado | Valida os campos, gera o protocolo sequencial (`CH-001`, `CH-002`, …), vincula ao usuário logado e grava o evento inicial | 201, 400, 401 |
+| `PATCH` | Suporte | Atualiza `status` e/ou `nota_tecnica` e registra a entrada no histórico com o nome do técnico | 200, 400, 403, 404 |
+| `DELETE ?id=` | Suporte | Remove o chamado pelo parâmetro `id` | 200, 400, 403, 404 |
 
 **Valores aceitos**
 - Categoria: `Hardware`, `Software`, `Rede`, `Periféricos`, `Outros`
 - Prioridade: `Baixa`, `Média`, `Alta`, `Crítica`
 - Status: `Aberto`, `Em andamento`, `Concluído`
 
+## Segurança implementada
+
+- **Autorização no servidor:** o perfil em `$_SESSION['usuario']['perfil']` é validado antes de qualquer `PATCH` ou `DELETE`.
+- **Senhas:** nunca ficam em texto puro (`password_hash` no cadastro, `password_verify` no login).
+- **SQL Injection:** todas as consultas com entrada do usuário usam *prepared statements* do PDO.
+- **XSS:** o conteúdo dinâmico passa por `escaparHTML()` antes de entrar no DOM.
+- **Sessão:** login e cadastro usam `session_regenerate_id(true)` contra fixação de sessão.
+
+## Roteiro de testes
+
+1. **Inicialização:** abra `http://localhost/sos-chamados/`. Sem sessão ativa, aparece a tela de login/cadastro.
+2. **Como solicitante:** entre com `aluno@alquimista.edu.br` / `aluno123` (ou crie uma conta). Digite `PC-12` para ver o alerta de duplicidade, abra um chamado, consulte a linha do tempo e emita a Ordem de Serviço.
+3. **Segurança:** confirme que o solicitante não vê o painel do suporte e que chamadas manuais de `PATCH`/`DELETE` são rejeitadas com **403**.
+4. **Como suporte:** saia e entre com `suporte@alquimista.edu.br` / `suporte123`. Alterne para o Kanban, arraste um card para **Em andamento**, registre um parecer técnico no modal, exporte o CSV e confira a atualização na linha do tempo.
+
 ## Solução de problemas
 
 | Sintoma | Causa provável | O que fazer |
 | --- | --- | --- |
 | "Erro ao conectar ao banco de dados" | MySQL parado ou credenciais erradas | Inicie o MySQL no XAMPP e confira `config/db.php` |
-| "Erro ao inicializar tabela de usuários" | Script complementar não executado | Rode o script da seção [Banco de dados](#banco-de-dados) |
-| Erro ao carregar ou abrir chamados | Colunas ou tabela de histórico ausentes | Rode o mesmo script complementar |
 | Página em branco ou erro 404 | Pasta no lugar errado | Confirme que está em `htdocs/sos-chamados` |
 | Abre no servidor, mas não em outro dispositivo | Firewall, rede diferente ou IP errado | Siga o [checklist](#checklist-rápido) |
 | Apache não inicia | Porta 80 ocupada | Troque a porta em *Config → httpd.conf* (`Listen 8080`) e use `:8080` na URL |
